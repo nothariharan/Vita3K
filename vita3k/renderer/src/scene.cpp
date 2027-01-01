@@ -230,15 +230,13 @@ COMMAND(handle_set_context) {
 }
 
 void signal_notifications(State &state, MemState &mem, const SceGxmNotification &vertex_notification, const SceGxmNotification &fragment_notification) {
-    if (!vertex_notification.address && !fragment_notification.address)
-        return;
-
     std::unique_lock<std::mutex> lock(state.notification_mutex);
 
     if (vertex_notification.address)
         *vertex_notification.address.get(mem) = vertex_notification.value;
     if (fragment_notification.address)
         *fragment_notification.address.get(mem) = fragment_notification.value;
+    state.signal_count++;
 
     // unlocking before a notify should be faster
     lock.unlock();
@@ -297,8 +295,8 @@ COMMAND(handle_sync_surface_data) {
     }
 #endif
 
-    if (vertex_notification.address || fragment_notification.address)
-        renderer.completions.push(NotificationSignal{ vertex_notification, fragment_notification });
+    // Also without any notification, a thread may wait for the end of the scene itself
+    renderer.completions.push(NotificationSignal{ vertex_notification, fragment_notification });
     renderer.completions.run(renderer, mem, false);
 }
 
