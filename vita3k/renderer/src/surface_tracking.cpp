@@ -296,7 +296,8 @@ static std::optional<SamplesKind> get_samples_kind(SceGxmTextureBaseFormat forma
 // Reads the texture from the image of this depth or stencil, if its texels are at the places of the samples
 static void set_samples(TextureSource &source, const SurfaceDesc &surface, const SurfaceDesc &texture) {
     const auto start = surface.find_start(texture);
-    if (!start)
+    // The rest of longer rows would be in the next rows of the surface
+    if (!start || texture.format != surface.format || start->first + texture.width > surface.stride)
         return;
     (surface.has_depth() ? source.depth : source.stencil) = surface.address;
     std::tie(source.column, source.row) = *start;
@@ -312,7 +313,9 @@ TextureSource SurfaceWrites::find_source(const State &state, const SceGxmTexture
             if (texture.address - address >= largest)
                 break;
             if (surface.has_image) {
-                if (texture.address < surface.end && !surface.is_written())
+                // The image has to have all the rows, but for the ones that Persona 4 doesn't use of a texture that starts with it
+                const auto start = surface.image.find_start(texture);
+                if (start && !surface.is_written() && (address == texture.address || start->second + texture.height <= surface.image.height))
                     source.color = address;
                 break;
             }
@@ -714,7 +717,7 @@ std::vector<SurfaceDesc> CpuReadWatch::take_overwritten(MemState &mem, const Sur
             break;
         // The image of a color surface can't stay when its components change their order, so its pixels have to be in memory
         const bool other_order = address == surface.address && !surface.samples && !watched.desc.samples && surface.format != watched.desc.format
-            && gxm::get_base_format(surface.format) == gxm::get_base_format(watched.desc.format);
+            && surface.base_format() == watched.desc.base_format();
         if (surface.address < watched.desc.end() && (other_order || !surface.covers(watched.desc)) && take_locked(mem, watched))
             taken.push_back(watched.desc);
     }

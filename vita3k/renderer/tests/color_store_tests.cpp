@@ -459,6 +459,97 @@ TEST(color_store, contains_the_pixels_of_a_texture) {
     EXPECT_FALSE(part_of_tiles.contains(second_row));
 }
 
+TEST(color_store, finds_the_start_of_a_texture) {
+    using Start = std::optional<std::pair<uint32_t, uint32_t>>;
+    const SurfaceDesc surface{ 0x10000, 64, 64, 128, layout::Type::Linear, SCE_GXM_COLOR_FORMAT_A8B8G8R8 };
+    SurfaceDesc part = surface;
+    part.address += (16 * 128 + 32) * 4;
+    EXPECT_EQ(surface.find_start(part), Start({ 32, 16 }));
+    EXPECT_EQ(surface.find_start_in_image(part, 1.0f), Start({ 32, 16 }));
+    EXPECT_EQ(surface.find_start_in_image(part, 2.0f), Start({ 64, 32 }));
+    EXPECT_EQ(surface.find_start_in_image(part, 1.5f), Start({ 48, 24 }));
+    EXPECT_EQ(part.find_start(surface), std::nullopt);
+    part.stride = 64;
+    EXPECT_EQ(surface.find_start(part), std::nullopt);
+    part.stride = 128;
+    part.layout = layout::Type::Tiled;
+    EXPECT_EQ(surface.find_start(part), std::nullopt);
+
+    // Uncharted has normals in the second half of each pixel, and reads them as every other texel of a texture
+    const SurfaceDesc halves{ 0x10000, 720, 408, 720, layout::Type::Linear, SCE_GXM_COLOR_FORMAT_F32F32_GR };
+    SurfaceDesc normals{ 0x10004, 1440, 408, 1440, layout::Type::Linear, SCE_GXM_COLOR_FORMAT_A8B8G8R8 };
+    EXPECT_EQ(halves.find_start(normals), Start({ 1, 0 }));
+    // An image has both halves next to each other whatever its size is
+    EXPECT_EQ(halves.find_start_in_image(normals, 2.0f), Start({ 1, 0 }));
+    normals.address += (3 * 720 + 10) * 8;
+    EXPECT_EQ(halves.find_start(normals), Start({ 21, 3 }));
+    EXPECT_EQ(halves.find_start_in_image(normals, 2.0f), Start({ 41, 6 }));
+    // Larger pixels start at a multiple of their size
+    SurfaceDesc pairs{ 0x10008, 32, 64, 64, layout::Type::Linear, SCE_GXM_COLOR_FORMAT_F32F32_GR };
+    EXPECT_EQ(surface.find_start(pairs), Start({ 1, 0 }));
+    EXPECT_EQ(surface.find_start_in_image(pairs, 2.0f), Start({ 2, 0 }));
+    pairs.address -= 4;
+    EXPECT_EQ(surface.find_start(pairs), std::nullopt);
+
+    // The third tile of the second row of tiles, and a pixel in it
+    SurfaceDesc tiled = surface;
+    tiled.layout = layout::Type::Tiled;
+    SurfaceDesc tile = tiled;
+    tile.address += (4 + 2) * 32 * 32 * 4;
+    EXPECT_EQ(tiled.find_start(tile), Start({ 64, 32 }));
+    EXPECT_EQ(tiled.find_start_in_image(tile, 2.0f), Start({ 128, 64 }));
+    tile.address += 4;
+    EXPECT_EQ(tiled.find_start(tile), std::nullopt);
+    // Smaller pixels are at other places in a tile
+    SurfaceDesc tiled_16 = tiled;
+    tiled_16.stride *= 2;
+    tiled_16.format = SCE_GXM_COLOR_FORMAT_U16_R;
+    EXPECT_EQ(tiled.find_start(tiled_16), std::nullopt);
+
+    // The second square of a tall swizzled surface
+    const SurfaceDesc swizzled{ 0x10000, 64, 128, 64, layout::Type::Swizzled, SCE_GXM_COLOR_FORMAT_A8B8G8R8 };
+    SurfaceDesc square = swizzled;
+    square.height = 64;
+    EXPECT_EQ(swizzled.find_start(square), Start({ 0, 0 }));
+    square.address += 64 * 64 * 4;
+    EXPECT_EQ(swizzled.find_start(square), Start({ 0, 64 }));
+    square.address -= 32 * 32 * 4;
+    EXPECT_EQ(swizzled.find_start(square), std::nullopt);
+    // The squares are smaller in a wide one, so other pixels come after the first ones
+    SurfaceDesc wide = swizzled;
+    wide.height = 32;
+    EXPECT_EQ(wide.find_start(wide), Start({ 0, 0 }));
+    EXPECT_EQ(wide.find_start(swizzled), std::nullopt);
+}
+
+TEST(color_store, moves_swizzled_pixels_with_the_size) {
+    const SurfaceDesc square{ 0x10000, 128, 128, 128, layout::Type::Swizzled, SCE_GXM_COLOR_FORMAT_A8B8G8R8 };
+    SurfaceDesc wide = square;
+    wide.height = 64;
+    SurfaceDesc tall = square;
+    tall.height = 256;
+    EXPECT_FALSE(square.has_places_of(wide));
+    EXPECT_FALSE(wide.has_places_of(square));
+    // The first square of a tall surface has the pixels of a surface with only that one
+    EXPECT_TRUE(tall.has_places_of(square));
+    EXPECT_FALSE(square.has_places_of(tall));
+
+    for (const layout::Type type : { layout::Type::Linear, layout::Type::Tiled }) {
+        SurfaceDesc large = square;
+        large.layout = type;
+        SurfaceDesc small = wide;
+        small.layout = type;
+        EXPECT_TRUE(large.has_places_of(small));
+        EXPECT_FALSE(small.has_places_of(large));
+        EXPECT_FALSE(large.has_places_of(square));
+        small.format = SCE_GXM_COLOR_FORMAT_A8R8G8B8;
+        EXPECT_TRUE(large.has_places_of(small));
+        EXPECT_FALSE(large.has_pixels_of(small));
+        small.stride *= 2;
+        EXPECT_FALSE(large.has_places_of(small));
+    }
+}
+
 namespace {
 
 SurfaceDesc linear_samples(SceGxmDepthStencilFormat samples, uint32_t width, uint32_t height, uint32_t stride) {

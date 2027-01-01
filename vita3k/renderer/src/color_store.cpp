@@ -43,7 +43,7 @@ struct Rows {
 };
 
 Rows get_rows(const SurfaceDesc &surface) {
-    const uint32_t bytes_per_pixel = gxm::bits_per_pixel(gxm::get_base_format(surface.format)) / 8;
+    const uint32_t bytes_per_pixel = surface.bytes_per_pixel();
     if (surface.layout == layout::Type::Linear && surface.width <= surface.stride)
         return { surface.stride * bytes_per_pixel, surface.width * bytes_per_pixel, surface.height };
     if (surface.layout == layout::Type::Tiled && align(surface.width, layout::TILE_SIZE) <= surface.stride) {
@@ -55,13 +55,21 @@ Rows get_rows(const SurfaceDesc &surface) {
     return { size, size, 1 };
 }
 
+// The width and height of the parts whose pixels are next to each other in memory: a pixel of a linear surface, a tile, or a
+// square of a swizzled surface
+uint32_t get_block_size(const SurfaceDesc &surface) {
+    if (surface.layout == layout::Type::Swizzled)
+        return std::min(surface.width, surface.height);
+    return surface.layout == layout::Type::Tiled ? layout::TILE_SIZE : 1;
+}
+
 // The first address after the pixels that a scene can draw to
 Address drawn_end(const SurfaceDesc &surface) {
     if (!surface.drawn_width)
         return surface.end();
     // A swizzled pixel is after all the ones above and to the left of it
     const uint32_t last = layout::swizzled_index(surface.drawn_width - 1, surface.drawn_height - 1, surface.width, surface.height);
-    return surface.address + (last + 1) * (gxm::bits_per_pixel(gxm::get_base_format(surface.format)) / 8);
+    return surface.address + (last + 1) * surface.bytes_per_pixel();
 }
 
 // A format with pixels of this many bytes
@@ -90,15 +98,22 @@ bool has_bytes_of(const SurfaceDesc &surface, const SurfaceDesc &other) {
 
 } // namespace
 
+SceGxmColorBaseFormat SurfaceDesc::base_format() const {
+    return gxm::get_base_format(format);
+}
+
+uint32_t SurfaceDesc::bytes_per_pixel() const {
+    return gxm::bits_per_pixel(base_format()) / 8;
+}
+
 Address SurfaceDesc::end() const {
-    const uint32_t bytes_per_pixel = gxm::bits_per_pixel(gxm::get_base_format(format)) / 8;
     uint32_t pixels = stride * height;
     if (layout == layout::Type::Swizzled)
         pixels = width * height;
     else if (layout == layout::Type::Tiled)
         // The last tile of a row can be past a stride that isn't a multiple of the tile size
         pixels = layout::tiled_index(std::max(align(width, layout::TILE_SIZE), align_down(stride, layout::TILE_SIZE)), align_down(height - 1, layout::TILE_SIZE), stride);
-    return address + pixels * bytes_per_pixel;
+    return address + pixels * bytes_per_pixel();
 }
 
 bool SurfaceDesc::covers(const SurfaceDesc &other) const {
@@ -137,9 +152,8 @@ bool SurfaceDesc::contains(const SurfaceDesc &texture) const {
     if (layout == layout::Type::Swizzled && !(width == height && texture.width == texture.height)
         && (texture.width != width || texture.height != height))
         return false;
-    const uint32_t bytes_per_pixel = gxm::bits_per_pixel(gxm::get_base_format(format)) / 8;
     // The place of a pixel in a tile or a swizzled surface depends on its size
-    if (layout != layout::Type::Linear && gxm::bits_per_pixel(gxm::get_base_format(texture.format)) / 8 != bytes_per_pixel)
+    if (layout != layout::Type::Linear && texture.bytes_per_pixel() != bytes_per_pixel())
         return false;
     const Rows rows = get_rows(*this);
     const Rows texture_rows = get_rows(texture);
@@ -152,46 +166,46 @@ bool SurfaceDesc::contains(const SurfaceDesc &texture) const {
     const uint32_t start = (texture.address - address) % rows.distance;
     if (layout == layout::Type::Linear) {
         // Its pixels can start between the ones that an image of the surface can be read as
-        const uint32_t texture_pixel_bytes = gxm::bits_per_pixel(gxm::get_base_format(texture.format)) / 8;
-        return start % texture_pixel_bytes == 0 && has_bytes_of(*this, texture);
+        return start % texture.bytes_per_pixel() == 0 && has_bytes_of(*this, texture);
     }
     // Only the first pixels of the last tiles can be in the surface
-    const uint32_t tile_bytes = layout::TILE_SIZE * layout::TILE_SIZE * bytes_per_pixel;
+    const uint32_t tile_bytes = layout::TILE_SIZE * layout::TILE_SIZE * bytes_per_pixel();
     return texture.stride == stride && start % tile_bytes == 0 && start / tile_bytes * layout::TILE_SIZE + texture.width <= width
         && row * layout::TILE_SIZE + texture.height <= height;
 }
 
 std::optional<std::pair<uint32_t, uint32_t>> SurfaceDesc::find_start(const SurfaceDesc &texture) const {
-    const uint32_t bits_per_pixel = gxm::bits_per_pixel(gxm::get_base_format(format));
+    const uint32_t pixel_bytes = texture.bytes_per_pixel();
     const uint32_t offset = texture.address - address;
-    if (texture.address < address || texture.layout != layout || texture.stride != stride || layout == layout::Type::Swizzled
-        || gxm::bits_per_pixel(gxm::get_base_format(texture.format)) != bits_per_pixel || offset % (bits_per_pixel / 8) != 0)
+    if (texture.address < address || texture.layout != layout || texture.stride * pixel_bytes != stride * bytes_per_pixel() || offset % pixel_bytes != 0)
         return std::nullopt;
-    const uint32_t pixel = offset / (bits_per_pixel / 8);
-    uint32_t column = pixel % stride;
-    uint32_t row = pixel / stride;
-    if (layout == layout::Type::Tiled) {
-        constexpr uint32_t TILE_PIXELS = layout::TILE_SIZE * layout::TILE_SIZE;
-        if (pixel % TILE_PIXELS != 0)
-            return std::nullopt;
-        const uint32_t tile = pixel / TILE_PIXELS;
-        const uint32_t tiles_per_row = stride / layout::TILE_SIZE;
-        column = tile % tiles_per_row * layout::TILE_SIZE;
-        row = tile / tiles_per_row * layout::TILE_SIZE;
-    }
-    // The rest of its rows would be in the next rows of the surface
-    if (column + texture.width > stride)
+    const uint32_t pixel = offset / pixel_bytes;
+    const uint32_t block_size = get_block_size(texture);
+    // The place of a pixel in a block depends on the size of a pixel
+    if (get_block_size(*this) != block_size || pixel % (block_size * block_size) != 0 || (layout != layout::Type::Linear && pixel_bytes != bytes_per_pixel()))
         return std::nullopt;
-    return std::pair{ column, row };
+    const uint32_t block = pixel / (block_size * block_size);
+    const uint32_t blocks_per_row = texture.stride / block_size;
+    return std::pair{ block % blocks_per_row * block_size, block / blocks_per_row * block_size };
+}
+
+std::optional<std::pair<uint32_t, uint32_t>> SurfaceDesc::find_start_in_image(const SurfaceDesc &texture, float scale) const {
+    const auto start = find_start(texture);
+    if (!start)
+        return std::nullopt;
+    const auto [column, row] = *start;
+    // How many pixels of texture are in one of the surface
+    const uint32_t parts = std::max(bytes_per_pixel() / texture.bytes_per_pixel(), 1u);
+    return std::pair{ static_cast<uint32_t>(column / parts * scale) * parts + column % parts, static_cast<uint32_t>(row * scale) };
+}
+
+bool SurfaceDesc::has_places_of(const SurfaceDesc &other) const {
+    return address == other.address && layout == other.layout && stride == other.stride && get_block_size(*this) == get_block_size(other)
+        && width >= other.width && height >= other.height;
 }
 
 bool SurfaceDesc::has_pixels_of(const SurfaceDesc &other) const {
-    if (address != other.address || layout != other.layout || stride != other.stride || format != other.format)
-        return false;
-    // The place of a swizzled pixel depends on the size
-    if (layout == layout::Type::Swizzled)
-        return width == other.width && height == other.height;
-    return width >= other.width && height >= other.height;
+    return format == other.format && has_places_of(other);
 }
 
 SurfaceDesc SurfaceDesc::widened(const MemState &mem, uint32_t image_width, uint32_t image_height) const {
@@ -825,7 +839,7 @@ bool is_stored_as_is(const SurfaceDesc &surface, HostPixels pixels) {
 }
 
 void store_color_surface(const SurfaceDesc &surface, uint8_t *guest, HostPixels pixels, const uint8_t *linear, uint32_t row_bytes, const layout::Rect &rect) {
-    const SceGxmColorBaseFormat base_format = gxm::get_base_format(surface.format);
+    const SceGxmColorBaseFormat base_format = surface.base_format();
     const uint32_t swizzle = surface.format & SCE_GXM_COLOR_SWIZZLE_MASK;
     const uint32_t guest_bytes = gxm::bits_per_pixel(base_format) / 8;
     const uint32_t host_bytes = host_bytes_per_pixel(base_format, pixels);
@@ -864,7 +878,7 @@ void store_color_surface(const SurfaceDesc &surface, uint8_t *guest, HostPixels 
 }
 
 void load_color_surface(const SurfaceDesc &surface, const uint8_t *guest, HostPixels pixels, uint8_t *linear, uint32_t row_bytes, const layout::Rect &rect) {
-    const SceGxmColorBaseFormat base_format = gxm::get_base_format(surface.format);
+    const SceGxmColorBaseFormat base_format = surface.base_format();
     const uint32_t swizzle = surface.format & SCE_GXM_COLOR_SWIZZLE_MASK;
     const uint32_t guest_bytes = gxm::bits_per_pixel(base_format) / 8;
     const uint32_t host_bytes = host_bytes_per_pixel(base_format, pixels);
