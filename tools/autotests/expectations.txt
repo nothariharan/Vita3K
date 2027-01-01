@@ -339,9 +339,9 @@ gxm_begin_scene_checks          pass
 gxm_begin_scene_load_store_checks pass
 gxm_begin_scene_scale_mode      pass
 gxm_color_surface_init_checks   pass
-gxm_color_surface_set_checks    fail     # the color surface setters take formats and modes that don't fit the surface, and some clips read back differently
+gxm_color_surface_set_checks    pass
 gxm_color_surface_set_clip_null skip     # libgxm internals, sceGxmColorSurfaceSetClip on a NULL surface returns, it doesn't fault
-gxm_color_surface_wide_stride   fail     # Vita3K keeps the full stride
+gxm_color_surface_wide_stride   pass
 gxm_context_checks              pass
 gxm_context_destroy_after_callback pass
 gxm_context_destroy_checks      pass
@@ -350,7 +350,7 @@ gxm_context_destroy_terminated  pass
 gxm_context_memory              pass
 gxm_context_slots               pass
 gxm_context_threads             pass
-gxm_create_failed_outputs       fail     # there is no limit for render targets and sync objects
+gxm_create_failed_outputs       pass
 gxm_deferred_begin_null_context pass
 gxm_deferred_begin_twice        pass
 gxm_deferred_callback_begin_none pass
@@ -488,14 +488,14 @@ gxm_map_uninitialized           pass
 gxm_map_usse_free               pass
 gxm_map_zombie_range            pass
 gxm_parameter_buffer_block      skip     # libgxm internals
-gxm_parameter_buffer_threshold  fail     # sceGxmGetParameterBufferThreshold is not implemented
+gxm_parameter_buffer_threshold  pass
 gxm_patcher_pairs               pass
 gxm_precomputed_checks          crash    # a list of vertex streams that is NULL is read, and some checks of precomputed states are missing
-gxm_program_queries             fail     # sceGxmProgramFindParameterBySemantic also finds parameters that are no attributes, sceGxmProgramCheck does not check the alignment and gives another error for zeros
+gxm_program_queries             pass
 gxm_render_target_block_access  skip     # libgxm internals
 gxm_render_target_block_free    pass
-gxm_render_target_create_checks fail     # sceGxmDestroyRenderTarget(NULL) after sceGxmTerminate gives the error of an invalid pointer
-gxm_render_target_limits        fail     # render targets have no limit, 128 are created and not 47
+gxm_render_target_create_checks pass
+gxm_render_target_limits        pass
 gxm_render_target_memory        pass
 gxm_render_target_size_flags    pass
 gxm_reserve_fragment_no_scene   pass
@@ -508,7 +508,7 @@ gxm_set_uniform_data            fail     # arrays of single halves, integers of 
 gxm_shader_patcher_counts       fail     # the shader patcher reports no host memory, checks no owner and lets shaders go that programs still use
 gxm_shader_patcher_memory       pass
 gxm_surface_memory              pass
-gxm_sync_objects                fail     # sync objects before sceGxmInitialize and their limit
+gxm_sync_objects                pass
 gxm_sync_objects_left           pass
 gxm_terminate_wait              pass
 gxm_terminate_wait_between      skip     # libgxm internals
@@ -530,7 +530,7 @@ gxm_usse_old_app_size           pass
 gxm_usse_remap_offset           pass
 gxm_usse_terminate              pass
 gxm_wait_errors                 pass
-gxm_wait_event                  fail     # sceGxmWaitEvent returns at once
+gxm_wait_event                  pass
 handler_after_thread_delete     pass
 handoff_more                    skip     # threads ignore their core and priority, so whether the woken waiter ran before the releaser reads the state is a race
 head_leaves_more                pass
@@ -1085,7 +1085,7 @@ render_sample_valid_region      pass
 render_scene_load_store         fail     # a draw with a depth test works without a depth stencil surface
 render_scene_replay             pass
 render_scene_state_reset        fail     # back faces are tested with the front depth function
-render_scene_surface_snapshot   fail     # the clip of a color surface is ignored
+render_scene_surface_snapshot   pass
 render_shader_float_to_int      pass
 render_shader_min_max           pass
 render_shader_negated_zero      fail opengl:pass # the product of two 32 bit floats that are both a negative zero and one has the wrong sign
@@ -1099,7 +1099,7 @@ render_store_shared_exponent    pass
 render_store_signed_values      pass opengl:fail # OpenGL stores no S8, S8S8, U16 and S16 surfaces
 render_surface_alpha_formats    pass
 render_surface_cached           pass
-render_surface_clip             fail     # the clip of a color surface is ignored
+render_surface_clip             pass
 render_surface_clip_rewrite     skip     # GPU internals, SE5M9M9M9 can't be drawn to on lavapipe, which crashes
 render_surface_covered          pass
 render_surface_cpu_draw         pass
@@ -1108,10 +1108,10 @@ render_surface_cpu_update       pass
 render_surface_downscale        fail     # multisampled scenes are drawn without host multisampling, so edges have no averaged pixels
 render_surface_drawn_over       pass
 render_surface_few_pixels       pass
-render_surface_files            fail     # sceIoWrite writes nothing from surfaces that were not read since they were drawn
+render_surface_files            pass
 render_surface_formats          fail opengl:pass # U4U4U4U4 is drawn to a 4 bit host image that rounds to the nearest value, not down
 render_surface_freed_memory     pass
-render_surface_gamma            fail     # sceGxmColorSurfaceSetGammaMode doesn't check the mode, format and output register size
+render_surface_gamma            fail     # not all formats are stored with their gamma mode
 render_surface_inside           pass
 render_surface_last_row_write   fail     # a CPU write to a page the surface only partly covers is lost after the surface was read
 render_surface_many_redrawn     pass
@@ -1123,7 +1123,7 @@ render_surface_other_channels   pass opengl:fail # S8, S8S8, U16 and S16 surface
 render_surface_other_format     fail     # a scene that changes the color format of a surface and draws to a part of it loses the rest
 render_surface_other_order      pass
 render_surface_other_stride     pass
-render_surface_partial          fail     # the clip of a color surface is ignored
+render_surface_partial          pass
 render_surface_partial_cpu_write pass
 render_surface_parts            pass
 render_surface_reload           pass

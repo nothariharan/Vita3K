@@ -123,6 +123,8 @@ struct State {
     // Protected by notification_mutex, they wrap around.
     uint32_t frames_ended = 0;
     uint32_t frames_read = 0;
+    // How many scenes and notifications the GPU finished, also protected by it
+    uint32_t signal_count = 0;
 
     // What the guest sees once the GPU is done
     CompletionQueue completions;
