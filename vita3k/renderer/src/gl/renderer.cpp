@@ -244,12 +244,12 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
     glGetIntegerv(GL_NUM_EXTENSIONS, &total_extensions);
 
     bool support_amd_half_float = false;
+    bool support_buffer_storage_es = false;
     std::unordered_map<std::string, bool *> check_extensions = {
         { "GL_ARB_fragment_shader_interlock", &gl_state.features.support_shader_interlock },
         { "GL_ARB_texture_barrier", &gl_state.features.support_texture_barrier },
         { "GL_EXT_shader_framebuffer_fetch", &gl_state.features.direct_fragcolor },
         { "GL_ARB_gl_spirv", &gl_state.features.spirv_shader },
-        { "GL_ARB_get_texture_sub_image", &gl_state.features.support_get_texture_sub_image },
         { "GL_EXT_shader_image_load_formatted", &gl_state.features.support_unknown_format },
         { "GL_EXT_texture_sRGB_decode", &gl_state.surface_cache.support_srgb_decode },
 #ifndef __ANDROID__
@@ -263,6 +263,7 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
         { "GL_ARB_clip_control", &gl_state.features.support_zero_to_one_depth },
 #endif
         { "GL_AMD_gpu_shader_half_float", &support_amd_half_float },
+        { "GL_EXT_buffer_storage", &support_buffer_storage_es },
     };
 
     for (int i = 0; i < total_extensions; i++) {
@@ -275,6 +276,10 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
         }
     }
 
+    // glad doesn't load the function of the extension for OpenGL ES
+    if (!glBufferStorage && support_buffer_storage_es)
+        glad_glBufferStorage = reinterpret_cast<PFNGLBUFFERSTORAGEPROC>(s_frame->get_proc_address("glBufferStorageEXT"));
+
     if (gl_state.surface_cache.support_unclamped_depth) {
         gl_state.clear_depth_unclamped = reinterpret_cast<decltype(gl_state.clear_depth_unclamped)>(s_frame->get_proc_address("glClearDepthdNV"));
         gl_state.surface_cache.support_unclamped_depth = gl_state.clear_depth_unclamped != nullptr;
@@ -286,6 +291,9 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
 #endif
 
 #ifndef __ANDROID__
+    // glReadPixels would clamp the negative values of signed surfaces to 0
+    glClampColor(GL_CLAMP_READ_COLOR, GL_FALSE);
+
     // Depth clamped to 0 must stay exactly 0, which the [-1,1] remap in the shader does not guarantee
     if (gl_state.features.support_zero_to_one_depth && glClipControl)
         glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
@@ -1247,7 +1255,7 @@ std::vector<uint32_t> GLState::dump_frame(DisplayState &display, uint32_t &width
 
     width = static_cast<uint32_t>(frame.image_size.x * res_multiplier);
     height = static_cast<uint32_t>(frame.image_size.y * res_multiplier);
-    return surface_cache.dump_frame(frame.base, width, height, frame.pitch, res_multiplier, features.support_get_texture_sub_image);
+    return surface_cache.dump_frame(frame.base, width, height, frame.pitch, res_multiplier);
 }
 
 int GLState::get_supported_filters() {
