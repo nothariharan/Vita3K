@@ -221,6 +221,7 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
     int total_extensions = 0;
     glGetIntegerv(GL_NUM_EXTENSIONS, &total_extensions);
 
+    bool support_amd_half_float = false;
     std::unordered_map<std::string, bool *> check_extensions = {
         { "GL_ARB_fragment_shader_interlock", &gl_state.features.support_shader_interlock },
         { "GL_ARB_texture_barrier", &gl_state.features.support_texture_barrier },
@@ -239,6 +240,7 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
 #ifndef __ANDROID__
         { "GL_ARB_clip_control", &gl_state.features.support_zero_to_one_depth },
 #endif
+        { "GL_AMD_gpu_shader_half_float", &support_amd_half_float },
     };
 
     for (int i = 0; i < total_extensions; i++) {
@@ -315,6 +317,13 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
     if (config.current_config.disable_mask_bit)
         LOG_WARN("Mask bit emulation is disabled by the settings");
 #endif
+
+    // packHalf2x16 truncates on AMD, where a Vita rounds each half to the nearest. AMD's half floats convert
+    // rounding to nearest, in one instruction. The SPIR-V path keeps packHalf2x16: OpenGL SPIR-V has no Float16
+    // capability.
+    gl_state.features.use_f16_conversion = support_amd_half_float && !config.spirv_shader;
+    if (gl_state.features.use_f16_conversion)
+        LOG_INFO("Converting halves with GL_AMD_gpu_shader_half_float");
 
     // The mask sampler of SPIR-V shaders needs its own unit, and a place among the samplers of the
     // fragment stage next to the ones of the guest
