@@ -57,6 +57,9 @@ struct SurfaceDesc {
         return samples == SCE_GXM_DEPTH_STENCIL_FORMAT_S8 || samples == SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24;
     }
 
+    SceGxmColorBaseFormat base_format() const;
+    // In guest memory
+    uint32_t bytes_per_pixel() const;
     // The first address after the surface
     Address end() const;
     // Whether its pixels take all the memory of the pixels of other
@@ -66,9 +69,15 @@ struct SurfaceDesc {
     bool overlaps(const SurfaceDesc &other) const;
     // Whether every pixel of texture is at the place of one of its pixels, or of a component of it
     bool contains(const SurfaceDesc &texture) const;
-    // The column and row of the pixel at the start of texture. No value if the pixels after it are at other places.
+    // The column and row of the first pixel of texture, the column counted in pixels of texture. No value if an image of the
+    // surface has the other ones at other places. The rows of texture can still go past the surface.
     std::optional<std::pair<uint32_t, uint32_t>> find_start(const SurfaceDesc &texture) const;
-    // Whether an image of it has every pixel of other, at the same place and with the same components
+    // The same in an image that is scale times as large as the surface. What is a part of a pixel in the surface is the same
+    // part of a pixel in the image.
+    std::optional<std::pair<uint32_t, uint32_t>> find_start_in_image(const SurfaceDesc &texture, float scale) const;
+    // Whether an image of it has a place for every pixel of other, the same one as in an image of other
+    bool has_places_of(const SurfaceDesc &other) const;
+    // The same with the components of its pixels at the same places too
     bool has_pixels_of(const SurfaceDesc &other) const;
     // The surface with the size of an image that has more of its rows and columns. Another size would move swizzled
     // pixels, so a swizzled surface stays as it is. So does one whose memory was allocated again with fewer rows.
